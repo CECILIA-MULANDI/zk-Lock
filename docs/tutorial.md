@@ -570,3 +570,21 @@ Export the env var: `export CKB_PRIVKEY=0x<64-hex>`. If you are running a script
 
 **`insufficient capacity`**
 Your Pudge address does not have enough CKB. Request more from [the faucet](https://faucet.nervos.org/). Locking a zk-Lock cell needs at least ~105 CKB plus a small fee; deploying the vk cell earlier needed another ~357 CKB.
+
+## Local CRT heir-claim experiment
+
+The Pudge experiment proposed in [CRT issue #6](https://github.com/psawyerberlin/ckb-revocable-timelock/issues/6) uses two independently generated secrets. The heir gives the owner a Poseidon commitment to the heir secret. The owner seals a separate claim secret as the CRT application payload and funds the bound cell using both commitments. The public input order is `[context, heirCommitment, payloadCommitment]`. Each commitment uses circomlib's single-input Poseidon hash. At claim time the heir supplies both preimages and proves against the finalized spending transaction.
+
+The proposed application encoding uses exactly 31 random bytes per secret, interpreted as an unsigned little-endian integer. The sample payload starts with hex bytes `01 02` followed by 29 zero bytes, giving field value 513. The heir fixture uses 42. Both values are public test data. Coordination with the CRT client on the payload format is still pending.
+
+From the repository root, reproduce the local proof with Circom 2.2.1 and Node 22:
+
+```sh
+cd circuits/crt-heir-claim
+npm ci
+npm run build
+npm test
+npm run prove
+```
+
+The circuit uses the tutorial Groth16 setup for local testing. Protecting funds requires a circuit-specific phase-two ceremony. The lock checks knowledge of both secrets and the transaction context. The time condition depends on who can recover the payload through CRT, so anyone retaining the plaintext at setup can share it early. Cancelling CRT also leaves the funded cell subject to its original spending condition.

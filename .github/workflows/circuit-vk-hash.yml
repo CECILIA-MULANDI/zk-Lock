@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        circuit: [poseidon-preimage, poseidon-preimage-bound]
+        circuit: [poseidon-preimage, poseidon-preimage-bound, crt-heir-claim]
     steps:
       - uses: actions/checkout@v4
 
@@ -32,6 +32,10 @@ jobs:
       - name: Build circuit
         working-directory: circuits/${{ matrix.circuit }}
         run: bash build.sh
+
+      - name: Test circuit constraints
+        working-directory: circuits/${{ matrix.circuit }}
+        run: npm run test --if-present
 
       - name: Encode verifying key
         run: cargo run -p cli --release -- encode-vk circuits/${{ matrix.circuit }}/build/vk.json /tmp/vk.bin

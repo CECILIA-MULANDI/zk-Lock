@@ -597,12 +597,6 @@ fn bound_body_commitment() -> [u8; 32] {
     blake2b_256(&BOUND_PI_BYTES[36..])
 }
 
-fn bound_context_pi() -> [u8; 32] {
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&BOUND_PI_BYTES[4..36]);
-    out
-}
-
 // public_inputs.bin already has the layout pack_witness_lock builds, so the
 // witness lock is a plain concatenation.
 fn bound_witness_lock() -> Bytes {
@@ -632,15 +626,12 @@ fn scalar_to_decimal(scalar: &[u8; 32]) -> String {
 }
 
 // If this fires, the transaction moved and the message says how to re-prove.
-fn assert_context_matches_fixtures(tx: &TransactionView) {
+fn assert_context_matches_fixtures(tx: &TransactionView, public_inputs: &[u8], circuit: &str) {
     let expected = expected_context(tx);
     assert_eq!(
-        expected,
-        bound_context_pi(),
-        "this transaction no longer hashes to the context the bound fixtures \
-         were proved against.\n\nSet \"context\" in \
-         circuits/poseidon-preimage-bound/input.json to:\n\n  {}\n\nthen run \
-         prove.sh there and re-encode tests/fixtures/bound/ with the CLI.",
+        expected.as_slice(),
+        &public_inputs[4..36],
+        "Set context in circuits/{circuit}/input.json to {}, then regenerate the proof and encoded fixtures",
         scalar_to_decimal(&expected)
     );
 }
@@ -659,20 +650,35 @@ fn pinned_output_cell() -> CellOutput {
 
 #[test]
 fn success_path() {
+    verify_pinned_spend(
+        "poseidon-preimage-bound",
+        BOUND_VK_BYTES,
+        BOUND_PI_BYTES,
+        BOUND_PROOF_BYTES,
+    );
+}
+
+#[test]
+fn crt_heir_claim() {
+    verify_pinned_spend(
+        "crt-heir-claim",
+        include_bytes!("../fixtures/crt-heir/vk.bin"),
+        include_bytes!("../fixtures/crt-heir/public_inputs.bin"),
+        include_bytes!("../fixtures/crt-heir/proof.bin"),
+    );
+}
+
+fn verify_pinned_spend(circuit: &str, vk: &[u8], public_inputs: &[u8], proof: &[u8]) {
     let mut ctx = Context::default();
 
     let contract = contract_bytes(&mut ctx);
     let script_op = pinned_dep(&mut ctx, PINNED_CONTRACT_DEP_TX_HASH, contract);
-    let vk_op = pinned_dep(
-        &mut ctx,
-        PINNED_VK_DEP_TX_HASH,
-        Bytes::from(BOUND_VK_BYTES.to_vec()),
-    );
+    let vk_op = pinned_dep(&mut ctx, PINNED_VK_DEP_TX_HASH, Bytes::from(vk.to_vec()));
     let lock_script = ctx
         .build_script_with_hash_type(
             &script_op,
             ScriptHashType::Data1,
-            args_bytes(bound_vk_hash(), bound_body_commitment()),
+            args_bytes(blake2b_256(vk), blake2b_256(&public_inputs[36..])),
         )
         .expect("script");
 
@@ -692,7 +698,7 @@ fn success_path() {
     let output_cell = pinned_output_cell();
 
     let witness_args = WitnessArgs::new_builder()
-        .lock(Some(bound_witness_lock()).pack())
+        .lock(Some(Bytes::from([proof, public_inputs].concat())).pack())
         .build();
     let tx = TransactionBuilder::default()
         .input(
@@ -709,7 +715,7 @@ fn success_path() {
 
     // Before verify_tx, so a moved transaction reports the context it needs
     // rather than an opaque ContextMismatch.
-    assert_context_matches_fixtures(&tx);
+    assert_context_matches_fixtures(&tx, public_inputs, circuit);
 
     let cycles = ctx
         .verify_tx(&tx, MAX_CYCLES)
